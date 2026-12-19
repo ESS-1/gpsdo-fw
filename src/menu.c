@@ -719,62 +719,55 @@ static void menu_draw()
                     break;
                 case SCREEN_GPS_LATITUDE_DEC:
                     {
-                    snprintf(screen_buffer, SCREEN_BUFFER_SIZE, "Lat.D:");
-                    LCD_Puts(1, 0, screen_buffer);
-                    // TODO: rework; wrong format
-                    const char *fmt = "%d.%d";
+                    LCD_Puts(1, 0, "Lat.D:");
+                    const char *fmt = "%d.%06d";
                     double gps_latitude_double_abs = gps_latitude_double;
                     if (gps_latitude_double < 0.0)
                     {
                         gps_latitude_double_abs *= -1.0;
-                        fmt = "-%d.%d";
+                        fmt = "-%d.%06d";
                     }
-                    double coord_int = floor(gps_latitude_double_abs);
-                    double coord_frac = (gps_latitude_double_abs - coord_int)*1000000;
-                    snprintf(screen_buffer, SCREEN_BUFFER_SIZE, fmt, ((int)coord_int), ((int)coord_frac));
+                    int coord_microdegrees = (int)round(gps_latitude_double_abs * 1000000);
+                    snprintf(screen_buffer, SCREEN_BUFFER_SIZE, fmt, coord_microdegrees / 1000000, coord_microdegrees % 1000000);
                     LCD_Puts(0, 1, screen_buffer);
                     }
                 break;
                 case SCREEN_GPS_LONGITUDE_DEC:
                     {
-                    snprintf(screen_buffer, SCREEN_BUFFER_SIZE, "Long.D:");
-                    LCD_Puts(1, 0, screen_buffer);
-                    // TODO: rework; wrong format
-                    const char *fmt = "%d.%d";
+                    LCD_Puts(1, 0, "Long.D:");
+                    const char *fmt = "%d.%06d";
                     double gps_longitude_double_abs = gps_longitude_double;
                     if (gps_longitude_double < 0.0)
                     {
                         gps_longitude_double_abs *= -1.0;
-                        fmt = "-%d.%d";
+                        fmt = "-%d.%06d";
                     }
-                    double coord_int = floor(gps_longitude_double_abs);
-                    double coord_frac = (gps_longitude_double_abs - coord_int)*1000000;
-                    snprintf(screen_buffer, SCREEN_BUFFER_SIZE, fmt, ((int)coord_int), ((int)coord_frac));
+                    int coord_microdegrees = (int)round(gps_longitude_double_abs * 1000000);
+                    snprintf(screen_buffer, SCREEN_BUFFER_SIZE, fmt, coord_microdegrees / 1000000, coord_microdegrees % 1000000);
                     LCD_Puts(0, 1, screen_buffer);
                     }
                     break;
                 case SCREEN_GPS_LOCATOR:
-                    snprintf(screen_buffer, SCREEN_BUFFER_SIZE, "Lcator:");
-                    LCD_Puts(1, 0, screen_buffer);
+                    LCD_Puts(1, 0, "Lcator:");
                     LCD_Puts(0, 1, gps_locator);
                     break;
                 case SCREEN_GPS_ALTITUDE:
                     {
-                        // TODO: rework; wrong format
-                        double alt_int = floor(gps_msl_altitude);
-                        double alt_frac = (gps_msl_altitude - alt_int)*10;
+                        int alt_tenths = (int)round(gps_msl_altitude * 10.0);
+                        int alt_tenths_abs = abs(alt_tenths);
                         LCD_Puts(1, 0, "Alt.:");
-                        snprintf(screen_buffer, SCREEN_BUFFER_SIZE, "%d.%d", ((int)alt_int), ((int)alt_frac));
+                        snprintf(screen_buffer, SCREEN_BUFFER_SIZE, "%s%d.%d", alt_tenths < 0 ? "-" : "",
+                                 alt_tenths_abs / 10, alt_tenths_abs % 10);
                         LCD_Puts(0, 1, screen_buffer);
                     }
                     break;
                 case SCREEN_GPS_GEOID:
                     {
-                        // TODO: rework; wrong format
-                        double geoid_int = floor(gps_geoid_separation);
-                        double geoid_frac = (gps_geoid_separation - geoid_int)*10;
+                        int geoid_tenths = (int)round(gps_geoid_separation * 10.0);
+                        int geoid_tenths_abs = abs(geoid_tenths);
                         LCD_Puts(1, 0, "Geoid:");
-                        snprintf(screen_buffer, SCREEN_BUFFER_SIZE, "%d.%d", ((int)geoid_int), ((int)geoid_frac));
+                        snprintf(screen_buffer, SCREEN_BUFFER_SIZE, "%s%d.%d", geoid_tenths < 0 ? "-" : "",
+                                 geoid_tenths_abs / 10, geoid_tenths_abs % 10);
                         LCD_Puts(0, 1, screen_buffer);
                     }
                     break;
@@ -891,11 +884,15 @@ static void menu_draw()
                     LCD_Puts(0, 1, screen_buffer);
                     break;
                 case SCREEN_PPS_SHIFT_MS:
-                    LCD_Puts(1, 0, "Sft ms:");
-                    // TODO: fix wrong format
-                    snprintf(screen_buffer, SCREEN_BUFFER_SIZE, "%ld.%04d", pps_millis / 10000, abs(pps_millis) % 10000);
-                    LCD_Puts(0, 1, screen_buffer);
-                    break;
+                    {
+                        LCD_Puts(1, 0, "Sft ms:");
+                        int32_t pps_millis_value = pps_millis;
+                        uint32_t pps_millis_abs = pps_millis_value < 0 ? 0u - (uint32_t)pps_millis_value : (uint32_t)pps_millis_value;
+                        snprintf(screen_buffer, SCREEN_BUFFER_SIZE, "%s%lu.%04lu", pps_millis_value < 0 ? "-" : "",
+                                 (unsigned long)(pps_millis_abs / 10000), (unsigned long)(pps_millis_abs % 10000));
+                        LCD_Puts(0, 1, screen_buffer);
+                        break;
+                    }
                 case SCREEN_PPS_SYNC_COUNT:
                     LCD_Puts(1, 0, "SynCnt:");
                     snprintf(screen_buffer, SCREEN_BUFFER_SIZE, "%ld", pps_sync_count);
