@@ -584,8 +584,12 @@ static void menu_draw()
                     break;
                 case SCREEN_PPB_ERROR:
                     LCD_Puts(1, 0, "Error:");
-                    snprintf(screen_buffer, SCREEN_BUFFER_SIZE, "%ld", ppb_error);
-                    LCD_Puts(0, 1, screen_buffer);
+                    if (ppb_error != PPB_UNSET_VALUE) {
+                        snprintf(screen_buffer, SCREEN_BUFFER_SIZE, "%ld", ppb_error);
+                        LCD_Puts(0, 1, screen_buffer);
+                    } else {
+                        LCD_Puts(0, 1, "N/A");
+                    }
                     break;
                 case SCREEN_PPB_CORRECTION:
                     LCD_Puts(1, 0, "Corr.:");

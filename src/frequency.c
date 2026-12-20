@@ -44,15 +44,9 @@ int32_t frequency_get() { return frequency; }
 int32_t frequency_get_error()
 {
     if (!frequency) {
-        return 0;
+        return PPB_UNSET_VALUE;
     } else {
-        int32_t error = frequency - TARGET_FREQ /*HAL_RCC_GetHCLKFreq()*/;
-        // Filter out obvious glitches, the OCXO should never be this far from the target frequency
-        if (error > 2000 || error < -2000) {
-            return 0;
-        } else {
-            return error;
-        }
+        return frequency - TARGET_FREQ /*HAL_RCC_GetHCLKFreq()*/;
     }
 }
 

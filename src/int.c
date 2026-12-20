@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define MAX_MCU_FREQ_ERROR_HZ 2000
+
 volatile bool     allow_adjustment = false;
 volatile uint32_t previous_capture = 0;
 volatile uint32_t frequency        = 0;
@@ -240,8 +242,10 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef* htim)
             frequency = capture - previous_capture + /*(TIM1->ARR + 1)*/ 65536 * timer_overflows;
 
             int32_t current_error = frequency_get_error();
+            // Filter out obvious glitches, the OCXO should never be this far from the target frequency
+            bool is_glitch = (current_error == PPB_UNSET_VALUE) || (current_error > MAX_MCU_FREQ_ERROR_HZ || current_error < -MAX_MCU_FREQ_ERROR_HZ);
 
-            if (allow_adjustment) 
+            if (allow_adjustment && !is_glitch)
             {   // No correction during warmup
 
                 // Choose from 4 correction algorithms :
@@ -273,7 +277,7 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef* htim)
             ppb_millis = current_tick - last_pps - 1000;
             pps_millis = (pps_error/7); // Clock is 70 MHz and we want the value in 10s of microseconds so 10 0000 000 / 70 000 000 = 1/7
 
-            if (allow_adjustment) 
+            if (allow_adjustment && !is_glitch)
             {   // Also remove warmup samples from circular buffer
                 circbuf_add(&circular_buffer, current_error);
                 if (num_samples < CIRCULAR_BUFFER_LEN)
