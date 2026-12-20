@@ -1296,8 +1296,8 @@ void menu_run()
                     break;
                 case SCREEN_GPS_MODEL:
                     { // Update model
-                    gps_model =  (gps_model + encoder_increment) % (GPS_MODEL_UNKNOWN+1);
-                    if(gps_model > GPS_MODEL_UNKNOWN) gps_model = GPS_MODEL_UNKNOWN; // Roll over for first sceen - 1
+                    gps_model =  (gps_model + encoder_increment) % GPS_MODEL_MAX;
+                    if(gps_model >= GPS_MODEL_MAX) gps_model = GPS_MODEL_MAX-1; // Roll over for first GPS model - 1
                     LCD_Clear();
                     menu_force_redraw();
                     }
@@ -1331,7 +1331,7 @@ void menu_run()
                 case SCREEN_PPS_FORCE_SYNC:
                     // PPB view => change ppb menu
                     current_menu_pps_screen =  (current_menu_pps_screen + encoder_increment) % SCREEN_PPS_MAX;
-                    if(current_menu_pps_screen >= SCREEN_PPS_MAX) current_menu_pps_screen = SCREEN_PPS_MAX-1; // Roll over for first sceen - 1
+                    if(current_menu_pps_screen >= SCREEN_PPS_MAX) current_menu_pps_screen = SCREEN_PPS_MAX-1; // Roll over for first screen - 1
                     LCD_Clear();
                     menu_force_redraw();
                     break;

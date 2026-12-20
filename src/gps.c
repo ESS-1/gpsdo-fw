@@ -14,6 +14,8 @@
 #include <string.h>
 #include <math.h>
 
+#define ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))
+
 #define MAX_GPS_LINE        512
 #define GPS_LOCATOR_SIZE    8
 
@@ -76,7 +78,6 @@ typedef struct {
 static volatile fifo_buffer_t fifo_buffer_gps  = { 0 };
 static volatile fifo_buffer_t fifo_buffer_comm = { 0 };
 
-static size_t fifo_next(volatile const fifo_buffer_t* fifo, fifo_operation op)
 static inline size_t fifo_next(size_t index)
 {
     return (index + 1u) % FIFO_BUFFER_SIZE;
