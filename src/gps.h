@@ -24,7 +24,7 @@ extern bool     gps_last_frame_changed;
 extern uint8_t  num_sats;
 extern uint32_t gga_frames;
 // GPS module models
-typedef enum { GPS_MODEL_ATGM336H,  GPS_MODEL_NEO6M, GPS_MODEL_NEOM9N, GPS_MODEL_UNKNOWN } gps_model_type;
+typedef enum { GPS_MODEL_ATGM336H,  GPS_MODEL_NEO6M, GPS_MODEL_NEOM9N, GPS_MODEL_ALLYSTAR, GPS_MODEL_UNKNOWN } gps_model_type;
 extern gps_model_type   gps_model;
 // Possible date formats
 typedef enum { DATE_FORMAT_UTC = 0, DATE_FORMAT_US, DATE_FORMAT_ISO, DATE_FORMAT_UTC_DOT, DATE_FORMAT_ISO_DASH} date_format;

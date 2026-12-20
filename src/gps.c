@@ -36,6 +36,11 @@ bool     gps_last_frame_changed = false;
 uint8_t  num_sats         = 0;
 uint32_t gga_frames       = 0;
 size_t   gps_line_len     = 0;
+
+static uint32_t gps_bin_bytes_left = 0;
+static bool     gps_frame_received = false;
+static bool     gps_idle_noise     = false;
+
 gps_model_type  gps_model       = GPS_MODEL_UNKNOWN;
 date_format     gps_date_format = DATE_FORMAT_UTC;
 
@@ -56,29 +61,30 @@ static volatile bool gps_first_gps_uart_rx = false;
 
 #define FIFO_BUFFER_SIZE 1024
 
+#if FIFO_BUFFER_SIZE == 0
+#error "FIFO_BUFFER_SIZE must not be zero"
+#elif (FIFO_BUFFER_SIZE & (FIFO_BUFFER_SIZE - 1u)) != 0
+#warning "FIFO_BUFFER_SIZE is not a power of two; modulo may be slower"
+#endif
+
 typedef struct {
     uint8_t buffer[FIFO_BUFFER_SIZE];
     size_t  read;
     size_t  write;
 } fifo_buffer_t;
 
-typedef enum { FIFO_WRITE, FIFO_READ } fifo_operation;
-
 static volatile fifo_buffer_t fifo_buffer_gps  = { 0 };
 static volatile fifo_buffer_t fifo_buffer_comm = { 0 };
 
 static size_t fifo_next(volatile const fifo_buffer_t* fifo, fifo_operation op)
+static inline size_t fifo_next(size_t index)
 {
-    if (op == FIFO_WRITE) {
-        return (fifo->write + 1) % FIFO_BUFFER_SIZE;
-    } else {
-        return (fifo->read + 1) % FIFO_BUFFER_SIZE;
-    }
+    return (index + 1u) % FIFO_BUFFER_SIZE;
 }
 
-static bool fifo_write(volatile fifo_buffer_t* fifo, const uint8_t c)
+static inline bool fifo_write(volatile fifo_buffer_t* fifo, const uint8_t c)
 {
-    size_t next = fifo_next(fifo, FIFO_WRITE);
+    size_t next = fifo_next(fifo->write);
     if (next == fifo->read) {
         return false;
     }
@@ -87,13 +93,13 @@ static bool fifo_write(volatile fifo_buffer_t* fifo, const uint8_t c)
     return true;
 }
 
-static bool fifo_read(volatile fifo_buffer_t* fifo, uint8_t* c)
+static inline bool fifo_read(volatile fifo_buffer_t* fifo, uint8_t* c)
 {
     if (fifo->read == fifo->write) {
         return false;
     }
     *c         = fifo->buffer[fifo->read];
-    fifo->read = fifo_next(fifo, FIFO_READ);
+    fifo->read = fifo_next(fifo->read);
 
     return true;
 }
@@ -128,51 +134,111 @@ static const char * const atgm336h_baudcommands[] = {
     "$PCAS01,5*19\r\n"      // 115200bps
 };
 
-static void gps_sendcommand(const char* cmd, size_t len)
+// NEO-6M set baudrate commands (UBX-CFG-PRT, UART1, 8N1, UBX+NMEA+RTCM in, UBX+NMEA out)
+static const uint8_t neo6m_baudcommands[][28] = {
+    { 0xB5u, 0x62u, 0x06u, 0x00u, 0x14u, 0x00u, 0x01u, 0x00u, 0x00u, 0x00u, 0xD0u, 0x08u, 0x00u, 0x00u, 0x80u, 0x25u, 0x00u, 0x00u, 0x07u, 0x00u, 0x03u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0xA2u, 0xB5u }, // 9600bps
+    { 0xB5u, 0x62u, 0x06u, 0x00u, 0x14u, 0x00u, 0x01u, 0x00u, 0x00u, 0x00u, 0xD0u, 0x08u, 0x00u, 0x00u, 0x00u, 0x4Bu, 0x00u, 0x00u, 0x07u, 0x00u, 0x03u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x48u, 0x57u }, // 19200bps
+    { 0xB5u, 0x62u, 0x06u, 0x00u, 0x14u, 0x00u, 0x01u, 0x00u, 0x00u, 0x00u, 0xD0u, 0x08u, 0x00u, 0x00u, 0x00u, 0x96u, 0x00u, 0x00u, 0x07u, 0x00u, 0x03u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x93u, 0x90u }, // 38400bps
+    { 0xB5u, 0x62u, 0x06u, 0x00u, 0x14u, 0x00u, 0x01u, 0x00u, 0x00u, 0x00u, 0xD0u, 0x08u, 0x00u, 0x00u, 0x00u, 0xE1u, 0x00u, 0x00u, 0x07u, 0x00u, 0x03u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0xDEu, 0xC9u }, // 57600bps
+    { 0xB5u, 0x62u, 0x06u, 0x00u, 0x14u, 0x00u, 0x01u, 0x00u, 0x00u, 0x00u, 0xD0u, 0x08u, 0x00u, 0x00u, 0x00u, 0xC2u, 0x01u, 0x00u, 0x07u, 0x00u, 0x03u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0xC0u, 0x7Eu }, // 115200bps
+};
+
+// NEO-M9N set baudrate commands (UBX-CFG-VALSET, CFG-UART1-BAUDRATE, RAM | BBR)
+static const uint8_t neom9n_baudcommands[][20] = {
+    { 0xB5u, 0x62u, 0x06u, 0x8Au, 0x0Cu, 0x00u, 0x00u, 0x03u, 0x00u, 0x00u, 0x01u, 0x00u, 0x52u, 0x40u, 0x80u, 0x25u, 0x00u, 0x00u, 0xD7u, 0xE2u }, // 9600bps
+    { 0xB5u, 0x62u, 0x06u, 0x8Au, 0x0Cu, 0x00u, 0x00u, 0x03u, 0x00u, 0x00u, 0x01u, 0x00u, 0x52u, 0x40u, 0x00u, 0x4Bu, 0x00u, 0x00u, 0x7Du, 0x54u }, // 19200bps
+    { 0xB5u, 0x62u, 0x06u, 0x8Au, 0x0Cu, 0x00u, 0x00u, 0x03u, 0x00u, 0x00u, 0x01u, 0x00u, 0x52u, 0x40u, 0x00u, 0x96u, 0x00u, 0x00u, 0xC8u, 0x35u }, // 38400bps
+    { 0xB5u, 0x62u, 0x06u, 0x8Au, 0x0Cu, 0x00u, 0x00u, 0x03u, 0x00u, 0x00u, 0x01u, 0x00u, 0x52u, 0x40u, 0x00u, 0xE1u, 0x00u, 0x00u, 0x13u, 0x16u }, // 57600bps
+    { 0xB5u, 0x62u, 0x06u, 0x8Au, 0x0Cu, 0x00u, 0x00u, 0x03u, 0x00u, 0x00u, 0x01u, 0x00u, 0x52u, 0x40u, 0x00u, 0xC2u, 0x01u, 0x00u, 0xF5u, 0xBBu }, // 115200bps
+    { 0xB5u, 0x62u, 0x06u, 0x8Au, 0x0Cu, 0x00u, 0x00u, 0x03u, 0x00u, 0x00u, 0x01u, 0x00u, 0x52u, 0x40u, 0x00u, 0x84u, 0x03u, 0x00u, 0xB9u, 0x05u }, // 230400bps
+    { 0xB5u, 0x62u, 0x06u, 0x8Au, 0x0Cu, 0x00u, 0x00u, 0x03u, 0x00u, 0x00u, 0x01u, 0x00u, 0x52u, 0x40u, 0x00u, 0x08u, 0x07u, 0x00u, 0x41u, 0x99u }, // 460800bps
+    { 0xB5u, 0x62u, 0x06u, 0x8Au, 0x0Cu, 0x00u, 0x00u, 0x03u, 0x00u, 0x00u, 0x01u, 0x00u, 0x52u, 0x40u, 0x00u, 0x10u, 0x0Eu, 0x00u, 0x50u, 0xBFu }, // 921600bps
+};
+
+// Allystar set baudrate commands (CFG-PRT, UART0)
+static const uint8_t allystar_baudcommands[][16] = {
+    { 0xF1u, 0xD9u, 0x06u, 0x00u, 0x08u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x80u, 0x25u, 0x00u, 0x00u, 0xB3u, 0x07u }, // 9600bps
+    { 0xF1u, 0xD9u, 0x06u, 0x00u, 0x08u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x4Bu, 0x00u, 0x00u, 0x59u, 0x79u }, // 19200bps
+    { 0xF1u, 0xD9u, 0x06u, 0x00u, 0x08u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x96u, 0x00u, 0x00u, 0xA4u, 0x5Au }, // 38400bps
+    { 0xF1u, 0xD9u, 0x06u, 0x00u, 0x08u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0xE1u, 0x00u, 0x00u, 0xEFu, 0x3Bu }, // 57600bps
+    { 0xF1u, 0xD9u, 0x06u, 0x00u, 0x08u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0xC2u, 0x01u, 0x00u, 0xD1u, 0xE0u }, // 115200bps
+    { 0xF1u, 0xD9u, 0x06u, 0x00u, 0x08u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x84u, 0x03u, 0x00u, 0x95u, 0x2Au }, // 230400bps
+    { 0xF1u, 0xD9u, 0x06u, 0x00u, 0x08u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x08u, 0x07u, 0x00u, 0x1Du, 0xBEu }, // 460800bps
+    { 0xF1u, 0xD9u, 0x06u, 0x00u, 0x08u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x10u, 0x0Eu, 0x00u, 0x2Cu, 0xE4u }, // 921600bps
+};
+
+static void gps_sendcommand(const uint8_t* cmd, size_t len)
 {
     while (huart3.gState != HAL_UART_STATE_READY);
-    HAL_UART_Transmit_DMA(&huart3, (const uint8_t*)cmd, len);
+    HAL_UART_Transmit_DMA(&huart3, cmd, len);
     // Wait for transfer completed
     while (huart3.gState != HAL_UART_STATE_READY);
 }
 
+static int gps_baudrate_index(uint32_t baudrate)
+{
+    switch (baudrate) {
+        case 9600:   return 0;
+        case 19200:  return 1;
+        case 38400:  return 2;
+        case 57600:  return 3;
+        case 115200: return 4;
+        case 230400: return 5;
+        case 460800: return 6;
+        case 921600: return 7;
+        default:     return -1;
+    }
+}
+
 int gps_change_module_baudrate(uint32_t baudrate)
 {
-    const char* command = NULL;
-    switch(gps_model)
+    int idx = gps_baudrate_index(baudrate);
+    const uint8_t* command = NULL;
+    size_t len = 0;
+
+    switch (ee_storage.gps_model)
     {
         case GPS_MODEL_ATGM336H:
-            switch (baudrate) {
-                case 9600:
-                    command = atgm336h_baudcommands[0];
-                    break;
-                case 19200:
-                    command = atgm336h_baudcommands[1];
-                    break;
-                case 38400:
-                    command = atgm336h_baudcommands[2];
-                    break;
-                case 57600:
-                    command = atgm336h_baudcommands[3];
-                    break;
-                case 115200:
-                    command = atgm336h_baudcommands[4];
-                    break;
-                default:
-                    return -1;  // error
+            if (idx < 0 || idx >= (int)ARRAY_SIZE(atgm336h_baudcommands)) {
+                return -1;
             }
+            command = (const uint8_t*)atgm336h_baudcommands[idx];
+            len     = strlen(atgm336h_baudcommands[idx]);
             break;
+
         case GPS_MODEL_NEO6M:
-            // TODO
+            if (idx < 0 || idx >= (int)ARRAY_SIZE(neo6m_baudcommands)) {
+                return -1;
+            }
+            command = neo6m_baudcommands[idx];
+            len     = sizeof(neo6m_baudcommands[idx]);
+            break;
+
         case GPS_MODEL_NEOM9N:
-            // TODO
+            if (idx < 0 || idx >= (int)ARRAY_SIZE(neom9n_baudcommands)) {
+                return -1;
+            }
+            command = neom9n_baudcommands[idx];
+            len     = sizeof(neom9n_baudcommands[idx]);
+            break;
+
+        case GPS_MODEL_ALLYSTAR:
+            if (idx < 0 || idx >= (int)ARRAY_SIZE(allystar_baudcommands)) {
+                return -1;
+            }
+            command = allystar_baudcommands[idx];
+            len     = sizeof(allystar_baudcommands[idx]);
+            break;
+
         case GPS_MODEL_UNKNOWN:
+        default:
             break;
     }
 
-    size_t len;
     if (command != NULL) {
-        len = strlen(command);
+        // Stop RX before changing module baud rate so incoming bytes at the new rate
+        // during the switch delay do not trigger UART framing/noise error aborts.
+        HAL_UART_AbortReceive(&huart3);
         gps_sendcommand(command, len);
         // Wait for the GPS module to process the baud rate change command
         // and allow the physical RX/TX lines to stabilize (critical for STM32 clones)
@@ -206,10 +272,19 @@ static void gps_reconfigure_uart(UART_HandleTypeDef *huart, uint32_t baudrate)
     }
 }
 
+static void gps_reset_parser(void)
+{
+    gps_line_len       = 0u;
+    gps_bin_bytes_left = 0u;
+    gps_frame_received = false;
+    gps_idle_noise     = false;
+}
+
 void gps_reconfigure_gps_uart(uint32_t baudrate)
 {
     gps_reconfigure_uart(&huart3, baudrate);
     gps_first_gps_uart_rx = true;
+    gps_reset_parser();
     gps_start_gps_rx();
 }
 
@@ -654,9 +729,6 @@ static void gps_process(char* line)
         strncpy(gps_last_frame,line+3,sizeof(gps_last_frame)-1);
         gps_last_frame_changed = true;
     }
-
-    // Get reception time
-    last_frame_receive_time = HAL_GetTick();
 }
 
 static char gps_hex_digit(uint8_t value)
@@ -738,6 +810,133 @@ static void gps_run_pgdos(uint8_t* buf, size_t* buf_offset, size_t buf_size)
     }
 }
 
+#define GPS_BINARY_HEADER_SIZE      6u
+#define GPS_NMEA_START              ((uint8_t)'$')
+#define GPS_CASIC_SYNC1             0xBAu
+#define GPS_CASIC_SYNC2             0xCEu
+#define GPS_UBX_SYNC1               0xB5u
+#define GPS_UBX_SYNC2               0x62u
+#define GPS_ASBIN_SYNC1             0xF1u
+#define GPS_ASBIN_SYNC2             0xD9u
+#define GPS_CASIC_LENGTH_OFFSET     2u
+#define GPS_UBX_ASBIN_LENGTH_OFFSET 4u
+#define GPS_CASIC_CHECKSUM_SIZE     4u
+#define GPS_UBX_ASBIN_CHECKSUM_SIZE 2u
+
+#if GPS_BINARY_HEADER_SIZE > MAX_GPS_LINE
+#error "GPS binary header must fit in gps_line"
+#endif
+
+static inline bool gps_is_message_start(uint8_t c)
+{
+    return c == GPS_NMEA_START || c == GPS_CASIC_SYNC1 || c == GPS_UBX_SYNC1 || c == GPS_ASBIN_SYNC1;
+}
+
+static inline void gps_parser_start(uint8_t c)
+{
+    gps_line[0] = (char)c;
+    gps_line_len = 1u;
+    gps_idle_noise = false;
+}
+
+// Returns true if a complete frame has been received and processed, false otherwise.
+static inline bool gps_parser_consume_byte(uint8_t c)
+{
+    // If we are in the middle of receiving a binary frame, just count down the remaining bytes
+    if (gps_bin_bytes_left != 0u) {
+        --gps_bin_bytes_left;
+        if (gps_bin_bytes_left == 0u) {
+            gps_frame_received = true;
+            return true;
+        }
+
+        return false;
+    }
+
+    // If we are at the start of a new frame, check if the incoming byte is a valid start character
+    if (gps_line_len == 0u) {
+        if (gps_is_message_start(c)) {
+            gps_parser_start(c);
+        } else if (gps_frame_received && !gps_idle_noise) {
+            ++gps_invalid_frames;
+            gps_idle_noise = true;
+        }
+        return false;
+    }
+
+    // If we are in the middle of receiving a NMEA frame, append the byte to the line buffer
+    if (gps_line[0] == GPS_NMEA_START) {
+        // If we receive a new start character while in the middle of a NMEA frame, treat it as an invalid frame and start a new one
+        if (gps_is_message_start(c)) {
+            ++gps_invalid_frames;
+            gps_parser_start(c);
+        } else if (gps_line_len < MAX_GPS_LINE - 1u) {
+            gps_line[gps_line_len++] = (char)c;
+
+            // If we receive a newline character, we have a complete NMEA frame
+            if (c == '\n') {
+                gps_line[gps_line_len] = '\0';
+                gps_process(gps_line);
+                gps_line_len = 0u;
+                gps_frame_received = true;
+                return true;
+            }
+        } else {
+            // If the line buffer is full, treat it as an invalid frame and reset the buffer
+            ++gps_invalid_frames;
+            gps_line_len = 0u;
+        }
+        return false;
+    }
+
+    // If we are in the middle of receiving a binary frame, check if the incoming byte is the expected second sync byte
+    bool is_casic = (uint8_t)gps_line[0] == GPS_CASIC_SYNC1;
+
+    if (gps_line_len == 1u) {
+        uint8_t expected_sync2 = is_casic
+            ? GPS_CASIC_SYNC2
+            : (((uint8_t)gps_line[0] == GPS_UBX_SYNC1)
+                ? GPS_UBX_SYNC2
+                : GPS_ASBIN_SYNC2);
+
+        if (c != expected_sync2) {
+            ++gps_invalid_frames;
+            gps_line_len = 0u;
+            if (gps_is_message_start(c)) {
+                gps_parser_start(c);
+            }
+            return false;
+        }
+    }
+
+    // Just a sanity check to make sure we don't overflow the line buffer while receiving the binary header
+    if (gps_line_len >= GPS_BINARY_HEADER_SIZE) {
+        ++gps_invalid_frames;
+        gps_line_len = 0u;
+        return false;
+    }
+
+    // If we have received the complete binary header, calculate the payload length and set the number of bytes left to receive
+    gps_line[gps_line_len++] = (char)c;
+    if (gps_line_len != GPS_BINARY_HEADER_SIZE) {
+        return false;
+    }
+
+    uint8_t length_offset = is_casic ? GPS_CASIC_LENGTH_OFFSET : GPS_UBX_ASBIN_LENGTH_OFFSET;
+    uint16_t payload_length = (uint16_t)(uint8_t)gps_line[length_offset] |
+                              ((uint16_t)(uint8_t)gps_line[length_offset + 1u] << 8);
+
+    if (is_casic && (payload_length & 3u) != 0u) {
+        ++gps_invalid_frames;
+    } else {
+        uint8_t checksum_size = is_casic ? GPS_CASIC_CHECKSUM_SIZE : GPS_UBX_ASBIN_CHECKSUM_SIZE;
+        gps_bin_bytes_left    = (uint32_t)payload_length + checksum_size;
+    }
+
+    gps_line_len = 0u;
+    return false;
+}
+
 #define SEND_BUFFER_SIZE FIFO_BUFFER_SIZE
 static uint8_t send_buf[SEND_BUFFER_SIZE];
 static uint8_t gps_send_buf[SEND_BUFFER_SIZE];
@@ -749,26 +948,17 @@ void gps_read()
     uint8_t c;
 
     while (send_size < SEND_BUFFER_SIZE && fifo_read(&fifo_buffer_gps, &c)) {
-        gps_line[gps_line_len++] = c;
-        send_buf[send_size++]    = c;
-        if (c == '\n' && gps_line_len < MAX_GPS_LINE) {
-            gps_line[gps_line_len] = '\0';
-            gps_process(gps_line);
-            gps_line_len = 0;
+        send_buf[send_size++] = c;
+        if (gps_parser_consume_byte(c)) {
+            last_frame_receive_time = HAL_GetTick();
 
             // Try injecting a $PGDOS frame into the GPS data stream
             gps_run_pgdos(send_buf, &send_size, SEND_BUFFER_SIZE);
-
-            continue;
-        }
-        if (gps_line_len >= MAX_GPS_LINE) {
-            gps_line_len = 0;
-            return;
         }
     }
 
     // If no data is received from the GPS module, insert a new $PGDOS frame
-    if (send_size == 0 && gps_line_len == 0) {
+    if (send_size == 0 && gps_line_len == 0 && gps_bin_bytes_left == 0u) {
         gps_run_pgdos(send_buf, &send_size, SEND_BUFFER_SIZE);
     }
 

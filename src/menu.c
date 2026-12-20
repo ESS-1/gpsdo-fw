@@ -816,10 +816,13 @@ static void menu_draw()
                             LCD_Puts(0, 1, "ATGM336H");
                             break;
                         case GPS_MODEL_NEO6M:
-                            LCD_Puts(0, 1, "NEO-6M");
+                            LCD_Puts(0, 1, "NEO-6..8");
                             break;
                         case GPS_MODEL_NEOM9N:
                             LCD_Puts(0, 1, "NEO-M9N");
+                            break;
+                        case GPS_MODEL_ALLYSTAR:
+                            LCD_Puts(0, 1, "Allystar");
                             break;
                         default:
                         case GPS_MODEL_UNKNOWN:
@@ -1227,6 +1230,7 @@ void menu_run()
                         switch (gps_model)
                         {
                             case GPS_MODEL_ATGM336H:
+                            case GPS_MODEL_NEO6M:
                                 max_baudrate = BAUDRATE_115200 + 1;
                                 break;
                             default:
