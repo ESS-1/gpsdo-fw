@@ -1,0 +1,53 @@
+name: Shared Build Workflow
+
+on:
+  workflow_call:
+
+jobs:
+  build:
+    name: Build Firmware (${{ matrix.preset }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        preset:
+          - MinSizeRel-AutoSave
+          - MinSizeRel-NoAutoSave
+
+    steps:
+      - name: Setup Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            cmake \
+            ninja-build \
+            gcc-arm-none-eabi \
+            binutils-arm-none-eabi
+
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Display Tools Version
+        run: |
+          arm-none-eabi-gcc --version
+          arm-none-eabi-ld --version
+          cmake --version
+          ninja --version
+
+      - name: Configure CMake
+        run: cmake --preset "${{ matrix.preset }}"
+
+      - name: Build Firmware
+        run: cmake --build --preset "${{ matrix.preset }}"
+
+      - name: Archive Build Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: GPSDO-FW-${{ matrix.preset }}
+          path: |
+            build/${{ matrix.preset }}/*.bin
+            build/${{ matrix.preset }}/*.elf
+            build/${{ matrix.preset }}/*.map
+          if-no-files-found: error
+          retention-days: 7
