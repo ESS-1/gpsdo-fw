@@ -70,7 +70,11 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 )
 
 # Construct output filename
-set(OUTPUT_FILE_NAME "gpsdo-${CMAKE_BUILD_TYPE}")
+if(DEFINED FIRMWARE_PRESET_NAME AND NOT FIRMWARE_PRESET_NAME STREQUAL "")
+    set(OUTPUT_FILE_NAME "gpsdo-${FIRMWARE_PRESET_NAME}")
+else()
+    set(OUTPUT_FILE_NAME "gpsdo-${CMAKE_BUILD_TYPE}")
+endif()
 
 # Set the output filename for the executable target (.elf)
 set_target_properties(${CMAKE_PROJECT_NAME} PROPERTIES 
