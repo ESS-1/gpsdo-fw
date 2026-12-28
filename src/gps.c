@@ -60,6 +60,7 @@ uint32_t gps_last_pgdos_generated_sec = 0;
 // When 'true', errors are cleared because the GPS module sends data before
 // UART initialization, which causes frame or noise errors.
 static volatile bool gps_first_gps_uart_rx = false;
+static volatile bool gps_first_comm_uart_rx = false;
 
 #define FIFO_BUFFER_SIZE 1024
 
@@ -105,23 +106,26 @@ static inline bool fifo_read(volatile fifo_buffer_t* fifo, uint8_t* c)
     return true;
 }
 
-#define GPS_RX_BUFFER_SIZE  20
-#define COMM_RX_BUFFER_SIZE 1
+#define GPS_RX_BUFFER_SIZE  48
+#define COMM_RX_BUFFER_SIZE 48
 
 volatile uint8_t gps_it_buf[GPS_RX_BUFFER_SIZE];
 volatile uint8_t comm_it_buf[COMM_RX_BUFFER_SIZE];
+static uint16_t gps_rx_processed = 0;
+static uint16_t comm_rx_processed = 0;
 
 static void gps_start_gps_rx()
 {
-    if (HAL_UART_Receive_DMA(&huart3, (uint8_t*)gps_it_buf, GPS_RX_BUFFER_SIZE) != HAL_OK) {
+    gps_rx_processed = 0;
+    if (HAL_UARTEx_ReceiveToIdle_DMA(&huart3, (uint8_t*)gps_it_buf, GPS_RX_BUFFER_SIZE) != HAL_OK) {
         Error_Handler();
     }
 }
 
 static void gps_start_comm_rx()
 {
-    // 'comm_it_buf' is only 1 byte long, so DMA overhead is unnecessary
-    if (HAL_UART_Receive_IT(&huart2, (uint8_t*)comm_it_buf, COMM_RX_BUFFER_SIZE) != HAL_OK) {
+    comm_rx_processed = 0;
+    if (HAL_UARTEx_ReceiveToIdle_DMA(&huart2, (uint8_t*)comm_it_buf, COMM_RX_BUFFER_SIZE) != HAL_OK) {
         Error_Handler();
     }
 }
@@ -292,26 +296,45 @@ void gps_reconfigure_gps_uart(uint32_t baudrate)
 void gps_reconfigure_comm_uart(uint32_t baudrate)
 {
     gps_reconfigure_uart(&huart2, baudrate);
+    gps_first_comm_uart_rx = true;
     gps_start_comm_rx();
 }
 
-void HAL_UART_RxCpltCallback(UART_HandleTypeDef* huart)
+static void gps_handle_rx_data(volatile fifo_buffer_t* fifo, volatile uint8_t* buffer,
+                               uint16_t buffer_size, uint16_t size, uint16_t* processed,
+                               uint32_t* overflow_count)
+{
+    if (size >= *processed) {
+        for (uint16_t i = *processed; i < size; i++) {
+            if (!fifo_write(fifo, buffer[i])) {
+                ++*overflow_count;
+            }
+        }
+    } else {
+        for (uint16_t i = *processed; i < buffer_size; i++) {
+            if (!fifo_write(fifo, buffer[i])) {
+                ++*overflow_count;
+            }
+        }
+        for (uint16_t i = 0; i < size; i++) {
+            if (!fifo_write(fifo, buffer[i])) {
+                ++*overflow_count;
+            }
+        }
+    }
+    *processed = size;
+}
+
+void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef* huart, uint16_t size)
 {
     if (huart == &huart3) {
-        for (size_t i = 0; i < GPS_RX_BUFFER_SIZE; i++) {
-            if (!fifo_write(&fifo_buffer_gps, gps_it_buf[i])) {
-                ++gps_fifo_overflow_gps;
-            }
-        }
+        gps_handle_rx_data(&fifo_buffer_gps, gps_it_buf, GPS_RX_BUFFER_SIZE,
+                           size, &gps_rx_processed, &gps_fifo_overflow_gps);
         gps_first_gps_uart_rx = false;
-        gps_start_gps_rx();
     } else if (huart == &huart2) {
-        for (size_t i = 0; i < COMM_RX_BUFFER_SIZE; i++) {
-            if (!fifo_write(&fifo_buffer_comm, comm_it_buf[i])) {
-                ++gps_fifo_overflow_comm;
-            }
-        }
-        gps_start_comm_rx();
+        gps_handle_rx_data(&fifo_buffer_comm, comm_it_buf, COMM_RX_BUFFER_SIZE,
+                           size, &comm_rx_processed, &gps_fifo_overflow_comm);
+        gps_first_comm_uart_rx = false;
     }
 }
 
@@ -323,12 +346,16 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef* huart)
         // This is an expected situation, so we only need to restart the RX.
         HAL_UART_DMAStop(huart);
         gps_start_gps_rx();
+    } else if (huart == &huart2 && gps_first_comm_uart_rx) {
+        HAL_UART_DMAStop(huart);
+        gps_start_comm_rx();
     }
 }
 
 void gps_start_it()
 {
     gps_first_gps_uart_rx = true;
+    gps_first_comm_uart_rx = true;
     gps_start_gps_rx();
     gps_start_comm_rx();
 }
