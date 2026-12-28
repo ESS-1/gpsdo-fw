@@ -150,7 +150,7 @@ For video instructions, you can check [Tony Albus's BH3SAP GPSDO review at 7'20'
 #### No time on the display
 If the current time is not displayed on the main screen, it most likely is because the UART communication between the bluepill board and the GPS module is broken.
 
-To fix that, go to the GPS menu and set the baud rate to the default value of 9600.
+To fix that, try different baud rates in the GPS menu until communication with the GPS module is restored.
 
 #### GPS backup battery
 
