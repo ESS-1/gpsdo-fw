@@ -72,7 +72,7 @@ Here is the menu tree:
   - `HDOP`: the current Horizontal Dilution Of Precision value
   - `GPS BR`: sets the GPS UART communication baud rate. For ATGM336H, u-blox NEO-6/7/8, NEO-M9N, and Allystar modules, the firmware also sends a model-specific command to change the module's baud rate.
   - `PC BR`: sets the PC communication port baudrate; this rate should be higher than the GPS module's UART baudrate to prevent communication errors; the default value of 115200 is recommended
-  - `$PGDOx`: enables or disables custom [$PGDOx frames](./doc/NMEA-0183-extention-PGDOx.md) (when set to `ON`, the device transmits custom `$PGDOx` frames used by the PC software to monitor device state)
+  - `$PGDOx`: enables or disables custom [$PGDOx frames](./doc/NMEA-0183-extention-PGDOx.md) (when set to `ON`, the device transmits custom `$PGDOx` frames used by [GPSDO Monitor](#gpsdo-monitor) to monitor device state)
   - `GPS Err`: the total counts of invalid GPS frames and FIFO buffer overflows, in the following format: &lt;Invalid GPS Frames&gt;/&lt;GPS FIFO Overflows&gt;/&lt;PC Comm. Port FIFO Overflows&gt;
   - `Time Zone offset`: sets the number of hours (-14/+14) to shift the displayed time from UTC to match local time
   - `Date Format`: sets the date format (either `dd/mm/yy` (default value), `mm/dd/yy`, `yy/mm/dd`, `dd.mm.yy` or `yy-mm-dd`)
@@ -148,7 +148,7 @@ For video instructions, you can check [Tony Albus's BH3SAP GPSDO review at 7'20'
 ### Troubleshooting
 
 #### No time on the display
-If the current time is not displayed on the main screen, it most likely is because the UART communication between the bluepill board and the GPS module is broken.
+If the current time is not displayed on the main screen, it most likely is because the UART communication between the Bluepill board and the GPS module is broken.
 
 To fix that, try different baud rates in the GPS menu until communication with the GPS module is restored.
 
@@ -208,6 +208,10 @@ Pins `PA0` and `PA1` can be used to drive LEDs showing GPS Lock and GPSDO Lock s
 `PA0` will be pulled low as soon as the GPS module is locked and `PA1` will be pulled low when PPB mean value goes above the set threshold.
 
 ![GPS Lock and GPSDO Lock outputs](./doc/gps-gpsdo-lock-output.png)
+
+### GPSDO Monitor
+
+[GPSDO Monitor](https://github.com/ESS-1/gpsdo-monitor) is now maintained in a separate repository. You can download and run it locally, or use the [web version](https://ess-1.github.io/gpsdo-monitor/). It requires a connection to the GPSDO's UART.
 
 ### Theory of operation
 
