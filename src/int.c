@@ -222,7 +222,7 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef* htim)
         if (!first && current_tick - last_pps < 1300) {
             // See if we need to resync MCU PPS Out
             pps_error = (capture - pps_capture + /*(TIM1->ARR + 1)*/ 65536 * pps_overflows) - TARGET_FREQ /*HAL_RCC_GetHCLKFreq()*/;
-            if(pps_sync_on && (sync_pps_out ||(abs(pps_error) >= pps_sync_threshold)))
+            if(sync_pps_out || (pps_sync_on && (abs(pps_error) >= pps_sync_threshold)))
             {
                 pps_shift_count++;
                 if(sync_pps_out || (pps_shift_count > pps_sync_delay))
